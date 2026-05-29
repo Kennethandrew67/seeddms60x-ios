@@ -42,32 +42,38 @@ final class APIClient {
         req.httpMethod = "POST"
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.httpBody = formEncode(["login": name, "pwd": password, "lang": "id_ID"])
+        req.httpBody = formEncode(["login": name, "pwd": password, "format": "json"])
 
-        let (data, response) = try await perform(req)
-        let cookie = sessionCookie(from: response)
+        let (data, _) = try await perform(req)
 
+        // Backend returns ONE of:
+        //   { status:"ok",       token:"…",  user:{ id, login, fullName, isAdmin } }
+        //   { status:"needs2fa", jwt:"…",    hasSecret: bool }
+        //   { status:"error",    message:"…" }
         struct LoginEnvelope: Decodable {
             let status: String?
+            let token: String?
             let user: StoredUser?
-            let token2fa: String?
+            let jwt: String?
+            let hasSecret: Bool?
             let message: String?
-            let needs_2fa: Bool?
         }
 
         do {
             let env = try jsonDecoder.decode(LoginEnvelope.self, from: data)
-            // Backend returns one of:
-            //   { status:"ok", user:{...} }                  → cookie carries session
-            //   { status:"needs_2fa", token2fa:"..." }       (or needs_2fa:true)
-            //   { status:"error", message:"..." }
-            if env.status == "ok", let u = env.user, let c = cookie {
-                return .ok(user: u, sessionCookie: c)
+            switch env.status {
+            case "ok":
+                if let u = env.user, let tok = env.token, !tok.isEmpty {
+                    return .ok(user: u, sessionToken: tok)
+                }
+                return .error(message: "Login OK tapi response tidak lengkap.")
+            case "needs2fa":
+                return .needs2FA(jwt: env.jwt ?? "", hasSecret: env.hasSecret ?? false)
+            case "error":
+                return .error(message: env.message ?? "Login gagal. Periksa username dan password.")
+            default:
+                return .error(message: "Login gagal — response tidak terduga.")
             }
-            if env.status == "needs_2fa" || env.needs_2fa == true {
-                return .needs2FA(token: env.token2fa ?? "")
-            }
-            return .error(message: env.message ?? "Login gagal. Periksa username dan password.")
         } catch {
             throw APIError.decoding(underlying: error)
         }
@@ -112,19 +118,6 @@ final class APIClient {
             throw APIError.server(status: http.statusCode, body: body)
         }
         return (data, http)
-    }
-
-    private func sessionCookie(from response: HTTPURLResponse) -> String? {
-        // SeedDMS sets `mydms_session=…` on successful login.
-        guard let setCookie = response.value(forHTTPHeaderField: "Set-Cookie") else { return nil }
-        for chunk in setCookie.split(separator: ",") {
-            let pair = chunk.split(separator: ";").first ?? ""
-            let kv = pair.split(separator: "=", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
-            if kv.count == 2, kv[0] == "mydms_session" {
-                return kv[1]
-            }
-        }
-        return nil
     }
 
     private func attachSessionCookie(to req: inout URLRequest) {

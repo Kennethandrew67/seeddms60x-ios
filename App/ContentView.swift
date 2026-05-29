@@ -42,7 +42,7 @@ struct ContentView: View {
                     Text(user.fullName)
                         .font(.system(size: Theme.FontSize.body))
                         .foregroundStyle(Color.brandTextBody)
-                    Text("@\(user.name)")
+                    Text("@\(user.login)")
                         .font(.system(size: Theme.FontSize.small))
                         .foregroundStyle(Color.brandTextMuted)
                 }

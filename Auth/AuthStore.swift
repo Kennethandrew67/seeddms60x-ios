@@ -10,7 +10,7 @@ final class AuthStore {
         case loading
         case signedOut
         case signedIn(StoredUser)
-        case needsTwoFactor(token: String)
+        case needsTwoFactor(jwt: String, hasSecret: Bool)
     }
 
     private(set) var phase: Phase = .loading
@@ -41,11 +41,11 @@ final class AuthStore {
     func signIn(name: String, password: String) async throws -> LoginResult {
         let result = try await APIClient.shared.login(name: name, password: password)
         switch result {
-        case .ok(let user, let cookie):
-            try persist(user: user, cookie: cookie)
+        case .ok(let user, let sessionToken):
+            try persist(user: user, sessionToken: sessionToken)
             phase = .signedIn(user)
-        case .needs2FA(let token):
-            phase = .needsTwoFactor(token: token)
+        case .needs2FA(let jwt, let hasSecret):
+            phase = .needsTwoFactor(jwt: jwt, hasSecret: hasSecret)
         case .error:
             // Don't change phase — let LoginView render the error inline.
             break
@@ -61,10 +61,10 @@ final class AuthStore {
 
     // MARK: - Persistence
 
-    private func persist(user: StoredUser, cookie: String) throws {
+    private func persist(user: StoredUser, sessionToken: String) throws {
         let data = try JSONEncoder().encode(user)
         let raw = String(data: data, encoding: .utf8) ?? ""
         try Keychain.set(raw, for: userKey)
-        try Keychain.set(cookie, for: cookieKey)
+        try Keychain.set(sessionToken, for: cookieKey)
     }
 }
